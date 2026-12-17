@@ -177,7 +177,7 @@ void Task::deriveExclusions()
 
     for( auto & excl : m_exclusions )
     {
-        deriver.AddExclusion( const_cast<Exclusion&>( excl ), true );
+        deriver.AddExclusion( excl, true );
     }
 
     deriver.DeriveExclusions();

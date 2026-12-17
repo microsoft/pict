@@ -55,12 +55,12 @@ bool ExclusionDeriver::consistent( Exclusion &aa, Exclusion &bb )
 //
 //
 //
-pair<ExclusionCollection::iterator, bool> ExclusionDeriver::AddExclusion( Exclusion& excl, bool checkIfInCollection )
+pair<ExclusionCollection::iterator, bool> ExclusionDeriver::AddExclusion( const Exclusion& excl, bool checkIfInCollection )
 {
     // if there's already an exclusion that's broader, do not add
     if( checkIfInCollection )
     {
-        if( alreadyInCollection( excl ) )
+        if( m_lookup.contains_subset( excl ) )
         {
             return make_pair( m_exclusions.end(), false );
         }
@@ -70,10 +70,7 @@ pair<ExclusionCollection::iterator, bool> ExclusionDeriver::AddExclusion( Exclus
     pair<ExclusionCollection::iterator, bool> result = m_exclusions.insert( excl );
     if( result.second )
     {
-        // later, we will attempt to find sorted lists so 
-        // the lookup structure should keep them sorted, too
-        sort( excl.lbegin(), excl.lend() );
-        m_lookup.insert( excl.GetList() );
+        m_lookup.insert( excl );
     }
 
     return result;
@@ -141,8 +138,7 @@ void ExclusionDeriver::peformDelete()
     {
         if( ie->isDeleted() )
         {
-            Exclusion* pExcl = const_cast<Exclusion*>( &*ie );
-            m_lookup.erase( pExcl->GetList() );
+            m_lookup.erase( *ie );
             ie = __map_erase( m_exclusions, ie );
         }
         else
@@ -204,12 +200,9 @@ inline void ExclusionDeriver::buildExclusion( Exclusion& exclImplied, vector<Exc
             // checking for being in the collection while still in progress of generation 
             // is just an optimization but it speeds things up considerably
             // The reasoning: if at this point the exclusion being built is already obsolete
-            // we should stop building immediatelly and move on
-            // however, it does not make sense to check if an exclusion is in the collection
-            // before it reaches a size of 3; very rarely there will be an broader
-            // exclusion for size <3
+            // we should stop building immediately and move on
 
-            if( alreadyInCollection( excl ) ) continue;
+            if( m_lookup.contains_subset( excl ) ) continue;
 
             // call buildExclusion on next bucket, passing our exclusion in progress
             buildExclusion( excl, begin + 1 );
@@ -242,25 +235,6 @@ inline void ExclusionDeriver::buildExclusion( Exclusion& exclImplied, vector<Exc
             }
         }
     }
-}
-
-//
-// Given an exclusion, the function returns true if m_exclusions already has 
-//    this or a more general exclusion
-// This function makes a use of buckets to check only against those exclusions
-//    in m_exclusions which have at least one element of the given one
-//
-inline bool ExclusionDeriver::alreadyInCollection( Exclusion &excl )
-{
-    // for all permutations
-    sort( excl.lbegin(), excl.lend() );
-    bool more = true;
-    while( more )
-    {
-        if( m_lookup.find_prefix( excl.GetList() ) ) return true;
-        more = next_permutation( excl.lbegin(), excl.lend() );
-    }
-    return false;
 }
 
 //
@@ -371,14 +345,14 @@ void ExclusionDeriver::DeriveExclusions()
 //
 //
 //
-void ExclusionDeriver::printLookupNode( trienode<Exclusion::_ExclusionVec::value_type> *node, int indent )
+void ExclusionDeriver::printLookupNode( const trienode<ExclusionTerm, ExclusionTermCompare>* node, int indent )
 {
     for( auto ii = node->children.begin(); ii != node->children.end(); ++ii )
    {
         for( int i = 0; i < indent; ++i )
             DOUT( L"  " );
-        DOUT( ii->first.first->GetName() << L": " << ii->first.second << L" [" << ii->second->value << L"]\n" );
-        printLookupNode( ii->second, indent + 1 );
+        DOUT( ii->first.first->GetName() << L": " << ii->first.second << L" [" << ii->second->valid << L"]\n" );
+        printLookupNode( ii->second.get(), indent + 1 );
     }
 }
 

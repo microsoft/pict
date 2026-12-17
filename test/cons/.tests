@@ -128,3 +128,6 @@ cons359.txt        -> BAD_CONSTRAINTS
 
 cons400.txt        -> BAD_CONSTRAINTS
 cons401.txt        -> BAD_CONSTRAINTS
+
+# Wide exclusions, including one subsumed by nonadjacent terms.
+cons402.txt        -> SUCCESS

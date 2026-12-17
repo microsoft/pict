@@ -3,94 +3,47 @@
 // ------------------------------------------------------------------------------
 #pragma once
 
+#include <iterator>
 #include <map>
+#include <memory>
 
 //
 //
 //
-template <class Item>
+template <class Item, class Compare>
 class trienode
 {
 public:
-    typedef std::map< Item, trienode<Item>* > TNodes;
+    typedef std::map< Item, std::unique_ptr<trienode>, Compare > TNodes;
 
     TNodes children;
-    bool   valid;
-
-    trienode() : valid( false ) {}
-
-    ~trienode()
-    {
-        for( typename TNodes::iterator ii = children.begin(); ii != children.end(); ++ii )
-        {
-            delete ii->second;
-        }
-    }
+    bool   valid = false;
 };
 
 //
 //
 //
-template <class Col>
+template <class Col, class Compare>
 class trie
 {
-    typedef typename trienode<typename Col::value_type>::TNodes TNodeCol;
+    typedef trienode<typename Col::value_type, Compare> Node;
 
 public:
-    //
-    //
-    //
-    trie()
-    {
-        m_root = new trienode<typename Col::value_type>;
-    }
+    const Node* get_root() const { return &m_root; }
 
-    //
-    //
-    //
-    ~trie()
+    void insert( const Col &t )
     {
-        delete m_root;
-    }
-
-    //
-    //
-    //
-    trienode<typename Col::value_type>* get_root() { return m_root; }
-
-    //
-    // returns false if insert failed (OutOfMemory)
-    //
-    bool insert( Col &t )
-    {
-        trienode<typename Col::value_type>* current = m_root;
-        for( typename Col::iterator ic = t.begin(); ic != t.end(); ++ic )
+        Node* current = &m_root;
+        for( const auto& item : t )
         {
-            typename TNodeCol::iterator found;
-            found = current->children.find( *ic );
+            auto found = current->children.find( item );
             if( found == current->children.end() )
             {
-                trienode< typename Col::value_type > *node = nullptr;
-
-                try
-                {
-                    node = new trienode < typename Col::value_type >;
-                }
-                catch(const std::bad_alloc& )
-                {
-                    return( false );
-                }
-
-                std::pair<typename TNodeCol::iterator, bool> ret = current->children.insert( make_pair( *ic, node ) );
-                if( !ret.second ) return( false );
-
-                found = ret.first;
+                found = current->children.emplace( item, std::unique_ptr<Node>( new Node ) ).first;
             }
-            current = found->second;
+            current = found->second.get();
         }
         current->valid = true;
-
-        return( true );
     }
 
     //
@@ -98,36 +51,36 @@ public:
     // this is for perf reasons; memory usage is not that important
     // the whole structure will be torn down in d'tor
     //
-    void erase( Col& t )
+    void erase( const Col& t )
     {
-        trienode<typename Col::value_type>* node = pfind( t );
+        Node* node = pfind( t );
         if( nullptr == node ) return;
         node->valid = false;
     }
 
-    //
-    //
-    //
-    bool find_prefix( Col &t )
+    // Stored paths and the query use the same term order. Match a subsequence
+    // of the query instead of trying every permutation as a prefix.
+    bool contains_subset( const Col &t ) const
     {
-        return( pfind_prefix( t ) != nullptr );
+        // Preserve the deriver's special handling of empty exclusions.
+        return t.empty() ? m_root.valid : find_subset( &m_root, t.begin(), t.end() );
     }
 
 private:
-    trienode<typename Col::value_type>* m_root;
+    Node m_root;
 
     //
     //
     //
-    trienode<typename Col::value_type>* pfind( Col &t )
+    Node* pfind( const Col &t )
     {
-        trienode<typename Col::value_type> *current = m_root;
-        for( typename Col::iterator ic = t.begin(); ic != t.end(); ++ic )
+        Node* current = &m_root;
+        for( const auto& item : t )
         {
-            typename TNodeCol::iterator found = current->children.find( *ic );
+            auto found = current->children.find( item );
             if( found == current->children.end() ) return( nullptr );
 
-            current = found->second;
+            current = found->second.get();
         }
         return( current->valid ? current : nullptr );
     }
@@ -135,20 +88,21 @@ private:
     //
     //
     //
-    trienode<typename Col::value_type>* pfind_prefix( Col &t )
+    static bool find_subset( const Node* node, typename Col::const_iterator first,
+                             typename Col::const_iterator last )
     {
-        trienode<typename Col::value_type> *current = m_root;
-        for( typename Col::iterator ic = t.begin(); ic != t.end(); ++ic )
+        if( node->children.empty() ) return false;
+
+        for( ; first != last; ++first )
         {
-            typename TNodeCol::iterator found = current->children.find( *ic );
-            if( found == current->children.end() ) return( nullptr );
+            auto found = node->children.find( *first );
+            if( found == node->children.end() ) continue;
 
-            current = found->second;
-
-            if( current->valid ) return( current );
+            const Node* child = found->second.get();
+            if( child->valid || find_subset( child, std::next( first ), last ) )
+                return true;
         }
-
-        return( current->valid ? current : nullptr );
+        return false;
     }
 };
 
