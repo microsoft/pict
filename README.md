@@ -39,6 +39,12 @@ Use `--seed` to make the randomized trial sequence reproducible and `--list` to 
 
 Each trial also emits debug spew to stderr with the benchmark/model shape, seed, and generated row count.
 
+The harness uses unconstrained models. To measure a constraint-heavy workload instead, time the same model with two release builds of the CLI and compare their output:
+
+    time ./pict test/+real/real100.txt > real100.out
+
+The Perl runner's `/opt` switch also includes the models in `test/+perf` and `test/+real`.
+
 # Contributing
 
 PICT consists of the following projects:

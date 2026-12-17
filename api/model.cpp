@@ -1161,7 +1161,7 @@ void Model::deriveSubmodelExclusions()
     {
         for( ExclusionCollection::iterator i_e = m_exclusions.begin(); i_e != m_exclusions.end(); ++i_e )
         {
-            deriver.AddExclusion( const_cast<Exclusion&> ( *i_e ), true );
+            deriver.AddExclusion( *i_e, true );
         }
         deriver.DeriveExclusions();
 

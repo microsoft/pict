@@ -239,7 +239,6 @@ class Exclusion
 {
 public:
     typedef std::set<ExclusionTerm, ExclusionTermCompare> _Exclusion;
-    typedef std::vector<ExclusionTerm>                    _ExclusionVec;
     typedef _Exclusion::iterator                          iterator;
     typedef _Exclusion::const_iterator                    const_iterator;
     typedef _Exclusion::reference                         reference;
@@ -255,18 +254,9 @@ public:
     size_t size()  const         { return( col.size() ); }
     bool   empty() const         { return( col.empty() ); }
 
-    // exclusion also represented as a sortable list, used as a trie key for
-    // subset lookups (see trie::find_subset)
-    _ExclusionVec::iterator lbegin() { return( vec.begin() ); }
-    _ExclusionVec::iterator lend()   { return( vec.end() ); }
-    _ExclusionVec &GetList()         { return( vec ); }
-
     std::pair<iterator, bool> insert( const ExclusionTerm& Term )
     {
-        std::pair<iterator, bool> ret = col.insert( Term );
-        if( ret.second ) vec.push_back( Term );
-        assert( col.size() == vec.size() );
-        return ret;
+        return col.insert( Term );
     }
 
     // for inserter() to work we need two-param insert
@@ -288,7 +278,6 @@ public:
 
 private:
     _Exclusion    col;
-    _ExclusionVec vec;
     bool m_deleted;
 };
 
