@@ -1,3 +1,4 @@
+#include <codecvt>
 #include <fstream>
 #include <sstream>
 #include <locale>
@@ -92,25 +93,72 @@ bool lineIsParamSet( wstring& line )
     return( true );
 }
 
-//
-// reads one line from a file
-//
-bool readLineFromFile( wifstream& file, wstring& line )
+namespace
 {
-    line = L"";
-    if( file.eof() )
-        return( false );
 
-    wchar_t c;
-    while( true )
+class InputFileReader
+{
+public:
+    InputFileReader( const wstring& path, MsgType errorType )
+        : m_file( wideCharToAnsi( path ) ), m_path( path ), m_errorType( errorType )
     {
-        file.get( c );
-        if( file.eof()
-         || c == L'\n'
-         || c == L'\0' ) return( true );
-        line += c;
+        if( !m_file )
+        {
+            PrintMessage( InputDataError, L"Couldn't open file:", m_path.c_str() );
+        }
     }
-    return( true );
+
+    bool IsOpen() const { return m_file.is_open(); }
+    bool HasError() const { return m_file.bad(); }
+    bool ReadLine( wstring& line );
+
+private:
+    ifstream m_file;
+    wstring m_path;
+    MsgType m_errorType;
+};
+
+bool InputFileReader::ReadLine( wstring& line )
+{
+    string bytes;
+    while( getline( m_file, bytes ) )
+    {
+        if( !bytes.empty() && bytes.back() == '\r' ) bytes.pop_back();
+
+        // Comments can contain bytes outside the active encoding.
+        const auto first = bytes.find_first_not_of( " \t\r\v\f" );
+        if( first == string::npos )
+        {
+            line.clear();
+            return true;
+        }
+        if( bytes[first] == COMMENT_CHAR ) continue;
+
+        const auto& decoder = use_facet<codecvt<wchar_t, char, mbstate_t>>( m_file.getloc() );
+        mbstate_t state{};
+        const char* next;
+        wchar_t* written;
+        line.resize( bytes.size() );
+        const auto result = decoder.in( state, bytes.data(), bytes.data() + bytes.size(), next,
+                                        &line[0], &line[0] + line.size(), written );
+        if( result != codecvt_base::ok || next != bytes.data() + bytes.size() )
+        {
+            PrintMessage( m_errorType, L"Couldn't decode file:", m_path.c_str() );
+            m_file.setstate( ios::badbit );
+            return false;
+        }
+        line.resize( static_cast<size_t>( written - &line[0] ) );
+        if( !lineIsComment( line ) ) return true;
+    }
+
+    if( m_file.bad() || !m_file.eof() )
+    {
+        PrintMessage( m_errorType, L"Couldn't read file:", m_path.c_str() );
+        m_file.setstate( ios::badbit );
+    }
+    return false;
+}
+
 }
 
 //
@@ -435,27 +483,17 @@ bool CModelData::readParamSet( wstring& line )
 //
 bool CModelData::readModel( const wstring& filePath )
 {
-    // Some implementations of wifstream only allow ANSI strings as file names so converting before using
-    string ansiFilePath = wideCharToAnsi( filePath );
-    wifstream file( ansiFilePath );
-    if ( !file )
-    {
-        PrintMessage( InputDataError, L"Couldn't open file:", filePath.data() );
-        return( false );
-    }
-    // Use the current global locale (set to UTF-8 in main) for decoding
-    file.imbue( std::locale() );
-
+    InputFileReader file( filePath, InputDataError );
+    if( !file.IsOpen() ) return( false );
     wstring line;
 
     // read definition of parameters
     bool firstLine = true;
     while( true )
     {
-        // skip not important stuff
-        if ( lineIsEmpty( line ) || lineIsComment( line ))
+        if ( lineIsEmpty( line ))
         {
-            if ( ! readLineFromFile( file, line )) return( true );
+            if ( !file.ReadLine( line )) return( !file.HasError() );
             continue;
         }
 
@@ -474,8 +512,8 @@ bool CModelData::readModel( const wstring& filePath )
         // continue reading until a submodel/cluster or a constraint
         if ( lineIsParamSet( line ) || lineIsConstraint( line )) break;
 
-        if ( ! readParameter( line ))          return( false );
-        if ( ! readLineFromFile( file, line )) return( true );
+        if ( ! readParameter( line )) return( false );
+        if ( !file.ReadLine( line ))  return( !file.HasError() );
     }
 
     // read submodels
@@ -483,31 +521,28 @@ bool CModelData::readModel( const wstring& filePath )
     {
         while( true )
         {
-            // skip not important stuff
-            if ( lineIsEmpty( line ) || lineIsComment( line ))
+            if ( lineIsEmpty( line ))
             {
-                if ( ! readLineFromFile( file, line )) return( true );
+                if ( !file.ReadLine( line )) return( !file.HasError() );
                 continue;
             }
 
             // continue reading until a constraint
             if ( lineIsConstraint( line )) break;
 
-            if ( ! readParamSet( line ))           return( false );
-            if ( ! readLineFromFile( file, line )) return( true );
+            if ( ! readParamSet( line )) return( false );
+            if ( !file.ReadLine( line )) return( !file.HasError() );
         }
     }
 
     // anything that's left is constraints
     while( true )
     {
-        // if only a line is not empty or not a comment,
-        //   it's got to be a part of constraints definition
-        if ( ! ( lineIsEmpty( line ) || lineIsComment( line )))
+        if ( !lineIsEmpty( line ))
         {
             ConstraintPredicates += line;
         }  
-        if ( ! readLineFromFile( file, line )) return( true );
+        if ( !file.ReadLine( line )) return( !file.HasError() );
     }
 
     return( true );
@@ -538,32 +573,15 @@ bool CModelData::ReadRowSeedFile( const wstring& filePath )
 {
     if( trim( filePath ).empty() ) return( true );
 
-    // Some implementations of wifstream only allow ANSI strings as file names so converting before using
-    string ansiFilePath = wideCharToAnsi( filePath );
-    wifstream file( ansiFilePath );
-    if ( !file )
-    {
-        PrintMessage( InputDataError, L"Couldn't open file:", filePath.data() );
-        return( false );
-    }
-    // Use the current global locale (set to UTF-8 in main) for decoding
-    file.imbue( std::locale() );
+    InputFileReader file( filePath, RowSeedsError );
+    if( !file.IsOpen() ) return( false );
     wstring line;
 
     // parameter names
 
-    bool fileEmpty = false;
-    if ( readLineFromFile( file, line ))
+    if ( !file.ReadLine( line ) || trim( line ).empty() )
     {
-        if ( trim( line ).empty() ) fileEmpty = true;
-    }
-    else
-    {
-        fileEmpty = true;
-    }
-
-    if ( fileEmpty )
-    {
+        if( file.HasError() ) return( false );
         PrintMessage( RowSeedsWarning, L"Seeding file is empty" ); 
         return( true );
     }
@@ -595,7 +613,7 @@ bool CModelData::ReadRowSeedFile( const wstring& filePath )
     // if any parameter equals to ModelData.Parameters.end()
     // this parameter could not be found in the model
 
-    while( readLineFromFile( file, line ))
+    while( file.ReadLine( line ))
     {
         if ( trim(line).empty() ) break;
 
@@ -651,7 +669,7 @@ bool CModelData::ReadRowSeedFile( const wstring& filePath )
         }
     }
 
-    if( ! ValidateRowSeeds())
+    if( file.HasError() || ! ValidateRowSeeds())
     {
         return( false );
     }
