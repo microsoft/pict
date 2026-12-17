@@ -1,0 +1,24 @@
+A: 0, 1
+B: 0, 1
+C: 0, 1
+D: 0, 1
+E: 0, 1
+F: 0, 1
+G: 0, 1
+H: 0, 1
+I: 0, 1
+J: 0, 1
+K: 0, 1
+L: 0, 1
+M: 0, 1
+N: 0, 1
+P: 0, 1
+
+[B] = 0 OR [M] = 0;
+[A] = 1 OR [B] = 0 OR [C] = 1 OR [M] = 0 OR [N] = 1;
+IF [P] = 0 THEN
+    [A] = 1 OR [B] = 1 OR [C] = 1 OR [D] = 1 OR [E] = 1 OR [F] = 1 OR [G] = 1 OR
+    [H] = 1 OR [I] = 1 OR [J] = 1 OR [K] = 1 OR [L] = 1 OR [M] = 1 OR [N] = 1;
+IF [P] = 1 THEN
+    [A] = 1 OR [B] = 1 OR [C] = 1 OR [D] = 1 OR [E] = 1 OR [F] = 1 OR [G] = 1 OR
+    [H] = 1 OR [I] = 1 OR [J] = 1 OR [K] = 1 OR [L] = 1 OR [M] = 1 OR [N] = 1;
