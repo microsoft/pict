@@ -64,6 +64,10 @@ A model is a plain-text file consisting of the following sections:
     [sub-model definitions]
     [constraint definitions]
  
+Save model and row-seeding files as UTF-8, with or without a byte order mark (BOM).
+For files without a BOM that are not valid UTF-8, PICT uses the current locale's
+encoding. UTF-16 and UTF-32 input files are not supported.
+
 The sections should always be specified in the order shown above. All parameters should be defined first, then sub-models, and then constraints. Parameter definitions are required, other parts are optional. Sections do not require any special separators between them. Empty lines can appear anywhere. Comments are permitted and they should be prefixed with # character.
 
 To produce a basic model file, list the parameters—each in a separate line—with the respective values delimited by commas:
@@ -90,6 +94,11 @@ By default, PICT generates a pair-wise test suite (all pairs covered), but the o
 ## Output Format
 
 The test cases are printed to the standard output stream. The first line of the output contains names of the parameters. Each of the following lines represents one generated test case. Values in each line are separated by a tab. This way redirecting the output to a file creates a tab-separated value format.
+
+For UTF-8 models, PICT writes UTF-8 to redirected standard output and preserves
+a BOM if the model has one. On Windows, use `cmd.exe` or PowerShell 7.4 or newer
+to redirect the native output without re-encoding it. Windows PowerShell 5.1 can
+misread the UTF-8 bytes and save the garbled text as UTF-16LE.
 
 If a model and options given to the tool do not change, every run will result in the same output. However, the output can be randomized if ```/r``` option is used. A randomized generation prints out the seed used for that particular execution to the error output stream. Consequently, that seed can be fed into the tool with ```/r:seed``` option to replay a particular generation.
 

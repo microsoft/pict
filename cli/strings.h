@@ -1,5 +1,6 @@
 #pragma once
 
+#include <locale>
 #include <vector>
 #include <string>
 
@@ -121,36 +122,9 @@ std::string wideCharToAnsi
     IN const std::wstring& text
     );
 
-//
-//
-//
-enum class EncodingType
-{
-    ANSI,
-    UTF8,
-    UTF16_BigEndian,
-    UTF16_LittleEndian,
-    UTF32_BigEndian,
-    UTF32_LittleEndian
-};
-
-//
-// Reads the encoding markers from begining of text
-// The argument is IN OUT as the method removes the marker, if exists
-//
-EncodingType getEncodingType
-    (
-    IN OUT std::wstring& text
-    );
-
-//
-// Adds the encoding marker to the given text
-//
-void setEncodingType
-    (
-    IN     EncodingType  type,
-    IN OUT std::wstring& text
-    );
+bool localeToWideChar( const std::string& bytes, const std::locale& loc, std::wstring& text );
+bool utf8ToWideChar( const std::string& bytes, std::wstring& text );
+std::string wideCharToUtf8( const std::wstring& text );
 
 //
 //

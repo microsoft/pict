@@ -1,0 +1,16 @@
+###############################################
+#
+# Model, seed, and output encodings
+#
+###############################################
+
+enc001.txt                      -> BAD_MODEL [LC_ALL=C]
+enc002.txt                      -> BAD_MODEL [LC_ALL=C]
+enc003.txt                      -> SUCCESS
+enc004.txt                      -> SUCCESS
+
+enc005.txt                      -> SUCCESS [LC_ALL=C STDOUT=enc005.expected.tsv]
+enc005.txt /f:json              -> SUCCESS [LC_ALL=C NO_SEEDING STDOUT=enc005.expected.json]
+enc006.txt                      -> SUCCESS [LC_ALL=C STDOUT=enc006.expected.tsv]
+enc005.txt /e:%curdir%enc006.expected.tsv -> SUCCESS [LC_ALL=C NO_SEEDING STDOUT=enc005-seeded.expected.tsv]
+enc007.txt                      -> BAD_MODEL [LC_ALL=C]

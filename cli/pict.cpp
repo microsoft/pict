@@ -14,6 +14,16 @@
 #include <stdexcept>
 #include <thread>
 #include <vector>
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <cstdio>
+#include <cwchar>
+#include <fcntl.h>
+#include <io.h>
+#endif
 using namespace std;
 
 #include "cmdline.h"
@@ -181,11 +191,12 @@ void printTimeDifference( time_t start, time_t end )
 //
 //
 //
-int __cdecl execute
+static int executeModel
     (
     IN     int      argc,
     IN     wchar_t* args[],
-    IN OUT wstring& output
+    IN OUT wstring& output,
+    OUT    EncodingType& encoding
     )
 {
     time_t start = time( nullptr );
@@ -201,6 +212,7 @@ int __cdecl execute
     {
         return( (int)ErrorCode::ErrorCode_BadModel );
     }
+    encoding = modelData.GetEncoding();
 
     if( !modelData.ReadRowSeedFile( modelData.RowSeedsFile ))
     {
@@ -272,6 +284,7 @@ int __cdecl execute
         result.PrintConstraintWarnings();
 
         wostringstream outputStream;
+        if( encoding == EncodingType::UTF8WithBom ) outputStream << L'\uFEFF';
         if( modelData.Format == L"json" )
         {
             result.PrintOutputJson( modelData, outputStream );
@@ -284,6 +297,30 @@ int __cdecl execute
     }
 
     return( (int)ErrorCode::ErrorCode_Success );
+}
+
+int __cdecl execute( int argc, wchar_t* args[], wstring& output )
+{
+    EncodingType encoding = EncodingType::ANSI;
+    return executeModel( argc, args, output, encoding );
+}
+
+static bool writeOutput( const wstring& output, EncodingType encoding )
+{
+#if defined(_WIN32)
+    DWORD mode;
+    if( GetConsoleMode( GetStdHandle( STD_OUTPUT_HANDLE ), &mode ) )
+    {
+        // Unicode mode is for the console only; redirected output must stay UTF-8.
+        return _setmode( _fileno( stdout ), _O_U16TEXT ) != -1
+            && fputws( output.c_str(), stdout ) >= 0
+            && fflush( stdout ) == 0;
+    }
+#endif
+    if( encoding == EncodingType::ANSI )
+        return static_cast<bool>( wcout << output << flush );
+
+    return static_cast<bool>( cout << wideCharToUtf8( output ) << flush );
 }
 
 //
@@ -310,9 +347,24 @@ int __cdecl wmain
     }
 
     wstring output;
-    int ret = execute( argc, args, output );
-
-    std::wcout << output;
+    EncodingType encoding = EncodingType::ANSI;
+    int ret = executeModel( argc, args, output, encoding );
+    if( !output.empty() )
+    {
+        try
+        {
+            if( !writeOutput( output, encoding ) )
+            {
+                PrintMessage( SystemError, L"Couldn't write output" );
+                return (int)ErrorCode::ErrorCode_GenerationError;
+            }
+        }
+        catch( const range_error& )
+        {
+            PrintMessage( SystemError, L"Couldn't encode output as UTF-8" );
+            return (int)ErrorCode::ErrorCode_GenerationError;
+        }
+    }
 
     return ret;
 }

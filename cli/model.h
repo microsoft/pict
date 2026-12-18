@@ -91,6 +91,13 @@ typedef std::vector< CModelRowSeed >                         CModelRowSeeds;
 //
 //
 //
+enum class EncodingType
+{
+    ANSI,
+    UTF8,
+    UTF8WithBom
+};
+
 class CModelData
 {
 public:

@@ -1,4 +1,3 @@
-#include <codecvt>
 #include <fstream>
 #include <sstream>
 #include <locale>
@@ -100,62 +99,117 @@ class InputFileReader
 {
 public:
     InputFileReader( const wstring& path, MsgType errorType )
-        : m_file( wideCharToAnsi( path ) ), m_path( path ), m_errorType( errorType )
+        : m_file( wideCharToAnsi( path ), ios::binary ), m_path( path ), m_errorType( errorType )
     {
         if( !m_file )
         {
             PrintMessage( InputDataError, L"Couldn't open file:", m_path.c_str() );
+            return;
         }
+        DetectEncoding();
     }
 
-    bool IsOpen() const { return m_file.is_open(); }
+    bool IsReady() const { return static_cast<bool>( m_file ); }
     bool HasError() const { return m_file.bad(); }
+    EncodingType GetEncoding() const { return m_encoding; }
     bool ReadLine( wstring& line );
 
 private:
+    void DetectEncoding();
+    bool Seek( streamoff offset );
+    bool ReadBytes( string& bytes );
+    void Fail( const wchar_t* message );
+
     ifstream m_file;
     wstring m_path;
     MsgType m_errorType;
+    EncodingType m_encoding = EncodingType::UTF8;
 };
+
+void InputFileReader::Fail( const wchar_t* message )
+{
+    PrintMessage( m_errorType, message, m_path.c_str() );
+    m_file.setstate( ios::badbit );
+}
+
+bool InputFileReader::Seek( streamoff offset )
+{
+    m_file.clear();
+    if( m_file.seekg( offset, ios::beg ) ) return true;
+    Fail( L"Couldn't read file:" );
+    return false;
+}
+
+void InputFileReader::DetectEncoding()
+{
+    char probe[4];
+    m_file.read( probe, sizeof( probe ) );
+    if( m_file.bad() || ( !m_file && !m_file.eof() ) )
+    {
+        Fail( L"Couldn't read file:" );
+        return;
+    }
+
+    const string prefix( probe, static_cast<size_t>( m_file.gcount() ) );
+    if( prefix.compare( 0, 2, "\xFF\xFE" ) == 0
+     || prefix.compare( 0, 2, "\xFE\xFF" ) == 0
+     || prefix.compare( 0, 4, "\0\0\xFE\xFF", 4 ) == 0 )
+    {
+        Fail( L"Only ANSI and UTF-8 are supported:" );
+        return;
+    }
+
+    if( prefix.compare( 0, 3, "\xEF\xBB\xBF" ) == 0 )
+    {
+        m_encoding = EncodingType::UTF8WithBom;
+        Seek( 3 );
+        return;
+    }
+    if( !Seek( 0 ) ) return;
+
+    // Choose one encoding for the entire file, not one per line.
+    string bytes;
+    wstring line;
+    while( ReadBytes( bytes ) )
+    {
+        if( !utf8ToWideChar( bytes, line ) )
+        {
+            m_encoding = EncodingType::ANSI;
+            break;
+        }
+    }
+    if( !HasError() ) Seek( 0 );
+}
+
+bool InputFileReader::ReadBytes( string& bytes )
+{
+    while( getline( m_file, bytes ) )
+    {
+        if( !bytes.empty() && bytes.back() == '\r' ) bytes.pop_back();
+        // Skip comments before decoding; they can contain arbitrary bytes.
+        const auto first = bytes.find_first_not_of( " \t\r\v\f" );
+        if( first == string::npos || bytes[first] != COMMENT_CHAR ) return true;
+    }
+    if( m_file.bad() || !m_file.eof() ) Fail( L"Couldn't read file:" );
+    return false;
+}
 
 bool InputFileReader::ReadLine( wstring& line )
 {
     string bytes;
-    while( getline( m_file, bytes ) )
+    while( ReadBytes( bytes ) )
     {
-        if( !bytes.empty() && bytes.back() == '\r' ) bytes.pop_back();
-
-        // Comments can contain bytes outside the active encoding.
-        const auto first = bytes.find_first_not_of( " \t\r\v\f" );
-        if( first == string::npos )
+        const bool decoded = m_encoding == EncodingType::ANSI
+            ? localeToWideChar( bytes, m_file.getloc(), line )
+            : utf8ToWideChar( bytes, line );
+        if( !decoded )
         {
-            line.clear();
-            return true;
-        }
-        if( bytes[first] == COMMENT_CHAR ) continue;
-
-        const auto& decoder = use_facet<codecvt<wchar_t, char, mbstate_t>>( m_file.getloc() );
-        mbstate_t state{};
-        const char* next;
-        wchar_t* written;
-        line.resize( bytes.size() );
-        const auto result = decoder.in( state, bytes.data(), bytes.data() + bytes.size(), next,
-                                        &line[0], &line[0] + line.size(), written );
-        if( result != codecvt_base::ok || next != bytes.data() + bytes.size() )
-        {
-            PrintMessage( m_errorType, L"Couldn't decode file:", m_path.c_str() );
-            m_file.setstate( ios::badbit );
+            Fail( L"Couldn't decode file:" );
             return false;
         }
-        line.resize( static_cast<size_t>( written - &line[0] ) );
         if( !lineIsComment( line ) ) return true;
     }
 
-    if( m_file.bad() || !m_file.eof() )
-    {
-        PrintMessage( m_errorType, L"Couldn't read file:", m_path.c_str() );
-        m_file.setstate( ios::badbit );
-    }
     return false;
 }
 
@@ -484,29 +538,17 @@ bool CModelData::readParamSet( wstring& line )
 bool CModelData::readModel( const wstring& filePath )
 {
     InputFileReader file( filePath, InputDataError );
-    if( !file.IsOpen() ) return( false );
+    if( !file.IsReady() ) return( false );
+    m_encoding = file.GetEncoding();
     wstring line;
 
     // read definition of parameters
-    bool firstLine = true;
     while( true )
     {
         if ( lineIsEmpty( line ))
         {
             if ( !file.ReadLine( line )) return( !file.HasError() );
             continue;
-        }
-
-        if ( firstLine )
-        {
-            m_encoding = getEncodingType( line );
-            if ( m_encoding != EncodingType::ANSI
-              && m_encoding != EncodingType::UTF8 )
-            {
-                PrintMessage( InputDataError, L"Only ANSI and UTF-8 are supported" );
-                return( false );
-            }
-            firstLine = false;
         }
 
         // continue reading until a submodel/cluster or a constraint
@@ -574,7 +616,7 @@ bool CModelData::ReadRowSeedFile( const wstring& filePath )
     if( trim( filePath ).empty() ) return( true );
 
     InputFileReader file( filePath, RowSeedsError );
-    if( !file.IsOpen() ) return( false );
+    if( !file.IsReady() ) return( false );
     wstring line;
 
     // parameter names
@@ -584,14 +626,6 @@ bool CModelData::ReadRowSeedFile( const wstring& filePath )
         if( file.HasError() ) return( false );
         PrintMessage( RowSeedsWarning, L"Seeding file is empty" ); 
         return( true );
-    }
-
-    EncodingType encoding = getEncodingType( line );
-    if ( encoding != EncodingType::ANSI
-      && encoding != EncodingType::UTF8 )
-    {
-        PrintMessage( RowSeedsError, L"Only ANSI and UTF-8 are supported" );
-        return( false );
     }
 
     vector< vector<CModelParameter>::iterator > parameters;
