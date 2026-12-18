@@ -18,6 +18,9 @@ my $SWITCH_FINAL     = "/final";     # switch: this is a final run, leave out ve
 my $FAILLOG_FILE     = ".failures";  # suffix of a log storing summary of failures
 
 my $OPTION_NOSEEDING = "NO_SEEDING"; # should skip seeding tests
+# Optional .tests settings: LC_ALL=<locale> and, for successful cases,
+# STDOUT=<file> to compare output bytes (except CRLF vs LF).
+my $output_check_failed = 0;
 
 #
 # parse parameters
@@ -103,6 +106,8 @@ while(<*>) {
     processCommandFile($exe, $_ . "/" . $TESTS_FILE, $out);
 }
 
+exit(1) if $output_check_failed;
+
 #############################################
 #
 # Parses each ini file and runs all commands
@@ -187,6 +192,7 @@ sub processCommand {
     $cmdline =~ s/%curdir%/$filepath/;
     $cmdline = $cmdline . " /v";    # add switch for verbose output
 
+    local $ENV{LC_ALL} = $1 if $options =~ /\bLC_ALL=(\S+)/;
     system("$exe $filepath$cmdline 1>.stdout 2>.stderr");
     my $result  = $? / 256; # divide by 256 to get errorlevel
 
@@ -208,6 +214,21 @@ sub processCommand {
 
         print STDOUT "ERROR: was expecting " . $expresult . ", got " . $result . "\n";
         logText( $out . $FAILLOG_FILE, "EXP: " . $expresult . " ACT: " . $result . "    " . $cmdline . "\n" );
+    }
+
+    if ( $expresult eq 0 && $options =~ /\bSTDOUT=(\S+)/ ) {
+        my $fixture = $filepath . $1;
+        my $actual = $ostdout_all;
+        my $expected = readFixture($fixture);
+        $actual =~ s/\r\n/\n/g;
+        $output_check_failed = 1 if $expresult ne $result;
+        if ( $actual ne $expected ) {
+            $output_check_failed = 1;
+            my $message = "STDOUT differs from $fixture    $cmdline\n";
+            print STDOUT "ERROR: $message";
+            logText( $out, "!!! FAILURE !!!\n$message" );
+            logText( $out . $FAILLOG_FILE, $message );
+        }
     }
 
     if( $run_final eq false ) {
@@ -249,6 +270,16 @@ sub processCommand {
     unlink(".stderr");
     unlink(".stdout2");
     unlink(".stderr2");
+}
+
+sub readFixture {
+    my ($path) = @_;
+    open my $fixture, '<:raw', $path or die "Can't open $path: $!";
+    local $/;
+    my $bytes = <$fixture> // '';
+    close $fixture or die "Can't close $path: $!";
+    $bytes =~ s/\r\n/\n/g;
+    return $bytes;
 }
 
 #############################################

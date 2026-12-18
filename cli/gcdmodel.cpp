@@ -341,10 +341,6 @@ void CGcdData::PrintGcdExclusions()
 //
 void CResult::PrintOutput( CModelData& modelData, wostream& wout )
 {
-    wstring encodingPrefix;
-    setEncodingType( modelData.GetEncoding(), encodingPrefix );
-    wout << encodingPrefix;
-
     for( vector< CModelParameter >::iterator i_param =  modelData.Parameters.begin();
                                              i_param != modelData.Parameters.end();
                                              i_param++ )
@@ -377,10 +373,6 @@ void CResult::PrintOutput( CModelData& modelData, wostream& wout )
 //
 void CResult::PrintOutputJson( CModelData& modelData, wostream& wout )
 {
-    wstring encodingPrefix;
-    setEncodingType( modelData.GetEncoding(), encodingPrefix );
-    wout << encodingPrefix;
-
     wout << "[" << endl;
     size_t testCasesSize = TestCases.size();
     for( size_t i = 0; i < testCasesSize; i++ )

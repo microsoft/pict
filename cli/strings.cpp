@@ -6,6 +6,15 @@
 #include <cwchar>
 #include <cwctype>
 #include <cassert>
+#include <limits>
+#include <locale>
+#include <stdexcept>
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 #include "strings.h"
 using namespace std;
 
@@ -258,90 +267,92 @@ string wideCharToAnsi( const wstring& text )
 //
 //
 //
-EncodingType getEncodingType( wstring& text )
+template<typename Char>
+static bool decodeBytes( const string& bytes, const codecvt<Char, char, mbstate_t>& decoder,
+                         basic_string<Char>& text )
 {
-    // UTF8
-    if( text.size() >= 3
-     && text[0] == (wchar_t)0xEF
-     && text[1] == (wchar_t)0xBB
-     && text[2] == (wchar_t)0xBF )
-    {
-        text.erase( 0, 3 );
-        return( EncodingType::UTF8 );
-    }
+    text.resize( bytes.size() );
+    if( bytes.empty() ) return true;
 
-    // UTF32_BigEndian
-    if( text.size() >= 4
-     && text[0] == (wchar_t)0x00
-     && text[1] == (wchar_t)0x00
-     && text[2] == (wchar_t)0xFE
-     && text[3] == (wchar_t)0xFF )
-    {
-        text.erase( 0, 4 );
-        return( EncodingType::UTF32_BigEndian );
-    }
-
-    // UTF32_LittleEndian
-    if( text.size() >= 4
-     && text[0] == (wchar_t)0xFF
-     && text[1] == (wchar_t)0xFE
-     && text[2] == (wchar_t)0x00
-     && text[3] == (wchar_t)0x00 )
-    {
-        text.erase( 0, 4 );
-        return( EncodingType::UTF32_LittleEndian );
-    }
-
-    // UTF16_BigEndian
-    if( text.size() >= 2
-     && text[0] == (wchar_t)0xFE
-     && text[1] == (wchar_t)0xFF )
-    {
-        text.erase( 0, 2 );
-        return( EncodingType::UTF16_BigEndian );
-    }
-
-    // UTF16_LittleEndian
-    if( text.size() >= 2
-     && text[0] == (wchar_t)0xFF
-     && text[1] == (wchar_t)0xFE )
-    {
-        text.erase( 0, 2 );
-        return( EncodingType::UTF16_LittleEndian );
-    }
-
-    return( EncodingType::ANSI );
+    mbstate_t state{};
+    const char* next;
+    Char* written;
+    const char* end = bytes.data() + bytes.size();
+    const auto result = decoder.in( state, bytes.data(), end, next,
+                                    &text[0], &text[0] + text.size(), written );
+    if( result != codecvt_base::ok || next != end ) return false;
+    text.resize( static_cast<size_t>( written - &text[0] ) );
+    return true;
 }
 
-//
-//
-//
-void setEncodingType
-    (
-    IN     EncodingType type,
-    IN OUT wstring&     text
-    )
+bool localeToWideChar( const string& bytes, const locale& loc, wstring& text )
 {
-    assert( text.empty() );
+    return decodeBytes( bytes, use_facet<codecvt<wchar_t, char, mbstate_t>>( loc ), text );
+}
 
-    switch( type )
+#if !defined(_WIN32)
+static const codecvt<char32_t, char, mbstate_t>& utf8Codecvt()
+{
+    return use_facet<codecvt<char32_t, char, mbstate_t>>( locale::classic() );
+}
+#endif
+
+bool utf8ToWideChar( const string& bytes, wstring& text )
+{
+#if defined(_WIN32)
+    if( bytes.empty() )
     {
-    case EncodingType::ANSI:
-        break;
-
-    case EncodingType::UTF8:
-        text += (wchar_t)0xEF;
-        text += (wchar_t)0xBB;
-        text += (wchar_t)0xBF;
-        break;
-
-    case EncodingType::UTF16_BigEndian:
-    case EncodingType::UTF16_LittleEndian:
-    case EncodingType::UTF32_BigEndian:
-    case EncodingType::UTF32_LittleEndian:
-        assert(false);
-        break;
+        text.clear();
+        return true;
     }
+
+    if( bytes.size() > static_cast<size_t>( numeric_limits<int>::max() ) ) return false;
+    const int size = static_cast<int>( bytes.size() );
+    text.resize( bytes.size() );
+    const int written = MultiByteToWideChar( CP_UTF8, MB_ERR_INVALID_CHARS, bytes.data(), size, &text[0], size );
+    if( written == 0 ) return false;
+    text.resize( static_cast<size_t>( written ) );
+#else
+    u32string codePoints;
+    if( !decodeBytes( bytes, utf8Codecvt(), codePoints ) ) return false;
+    if( any_of( codePoints.begin(), codePoints.end(), []( char32_t c ) { return c >= 0xD800 && c <= 0xDFFF; } ) )
+        return false;
+    text.assign( codePoints.begin(), codePoints.end() );
+#endif
+    return true;
+}
+
+string wideCharToUtf8( const wstring& text )
+{
+    if( text.empty() ) return {};
+
+#if defined(_WIN32)
+    if( text.size() > static_cast<size_t>( numeric_limits<int>::max() ) )
+        throw range_error( "Output is too large to encode as UTF-8" );
+    const int length = static_cast<int>( text.size() );
+    const int size = WideCharToMultiByte( CP_UTF8, WC_ERR_INVALID_CHARS, text.data(), length, nullptr, 0, nullptr, nullptr );
+    if( size == 0 ) throw range_error( "Invalid UTF-16 output" );
+    string bytes( static_cast<size_t>( size ), '\0' );
+    if( WideCharToMultiByte( CP_UTF8, WC_ERR_INVALID_CHARS, text.data(), length, &bytes[0], size, nullptr, nullptr ) != size )
+        throw range_error( "Invalid UTF-16 output" );
+#else
+    const u32string codePoints( text.begin(), text.end() );
+    const auto& encoder = utf8Codecvt();
+    string bytes;
+    const auto maxLength = static_cast<size_t>( encoder.max_length() );
+    if( text.size() > bytes.max_size() / maxLength )
+        throw range_error( "Output is too large to encode as UTF-8" );
+    bytes.resize( text.size() * maxLength );
+    mbstate_t state{};
+    const char32_t* next;
+    char* written;
+    const char32_t* end = codePoints.data() + codePoints.size();
+    const auto result = encoder.out( state, codePoints.data(), end, next,
+                                     &bytes[0], &bytes[0] + bytes.size(), written );
+    if( result != codecvt_base::ok || next != end ) throw range_error( "Invalid Unicode output" );
+    bytes.resize( static_cast<size_t>( written - &bytes[0] ) );
+#endif
+    return bytes;
 }
 
 //

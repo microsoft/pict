@@ -1,0 +1,4 @@
+﻿# BOM must be skipped before recognizing this comment with a non-UTF-8 byte �.
+Код: Я, ЮЮ
+Уровень: Магистр, Бакалавриат 🎓
+[Код] LIKE "?";
